@@ -108,8 +108,9 @@ fn open(
         );
         (rx, want)
     });
-    // Name lookups for the mouse run in the background too.
-    let lookup = cfg.ui.mouse.then(|| ui::lookup::spawn(repo, source));
+    // Name lookups and file reads run in the background too. Play needs the reads with the
+    // mouse off as well.
+    let lookup = Some(ui::lookup::spawn(repo, source));
     ui::run(state, theme, feed, lookup, cfg.ui.mouse)
 }
 

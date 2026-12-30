@@ -144,6 +144,15 @@ local function show(i)
     warn(("step %d: file not found: %s"):format(i, step.file))
     return
   end
+  -- Never open the code over the agent's terminal, a side panel or a float.
+  if vim.bo.buftype ~= "" or vim.api.nvim_win_get_config(0).relative ~= "" then
+    local w = require("revai.story.panel").code_window()
+    if w then
+      vim.api.nvim_set_current_win(w)
+    else
+      vim.cmd("topleft vnew")
+    end
+  end
   if vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":p") ~= path then
     vim.cmd("edit " .. vim.fn.fnameescape(path))
   end

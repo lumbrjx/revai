@@ -88,6 +88,8 @@ pub struct Look {
     pub runs: LineColors,
     /// The line that was jumped to (1-based); it is tinted.
     pub target: u32,
+    /// The last tinted line: `target` for a jump, the step's last line in Play.
+    pub end: u32,
     /// The first line shown (0-based).
     pub scroll: usize,
 }
@@ -196,8 +198,8 @@ pub struct State {
     pub symbol: Option<SymbolFocus>,
     /// The file view, when a jump went to a file that is not in the diff.
     pub look: Option<Look>,
-    /// A jump waiting for its file: path and line.
-    pending_jump: Option<(String, u32)>,
+    /// A jump waiting for its file: path, first and last line.
+    pending_jump: Option<(String, u32, u32)>,
     /// Which of several definitions the panel shows.
     pub def_at: usize,
     /// How far the panel is scrolled, and how far it can be (set by drawing).
@@ -312,6 +314,11 @@ impl State {
         ((cost as u64 * t) / ms).min(cost as u64) as usize
     }
 
+    /// The walk is on code outside the diff, so there is no diff to draw.
+    pub fn awaiting_step_file(&self) -> bool {
+        self.step().is_some_and(|st| st.rows.is_empty())
+    }
+
     /// Is the current step fully typed?
     pub fn step_done(&self, now: Instant) -> bool {
         self.step()
@@ -382,6 +389,7 @@ impl State {
         let Some(st) = self.view.story.get(i) else {
             return;
         };
+        self.pending_jump = None;
         if let (Some(fi), Some(&(bi, ri))) = (st.file, st.rows.first()) {
             let changes = self
                 .view
@@ -392,6 +400,12 @@ impl State {
             self.go(fi, bi);
             // Block head, the Changes row, then the rows; keep 2 above.
             self.scroll = (1 + usize::from(changes) + ri).saturating_sub(2);
+        } else {
+            // Code that did not change: show the file itself.
+            let (path, (first, last)) = (st.path.clone(), st.lines);
+            self.look = None;
+            self.pending_jump = Some((path.clone(), first, last));
+            self.outbox.push(Req::File { path });
         }
     }
 
@@ -447,7 +461,11 @@ impl State {
             }
             KeyCode::Char('b') | KeyCode::Left => self.enter_step(at.saturating_sub(1), now),
             KeyCode::Char('r') => self.enter_step(at, now),
-            KeyCode::Esc | KeyCode::Char('p') => self.play = None,
+            KeyCode::Esc | KeyCode::Char('p') => {
+                self.play = None;
+                self.look = None;
+                self.pending_jump = None;
+            }
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('w') => self.glossary = !self.glossary,
             KeyCode::Char('m') => self.open_map(),
@@ -622,7 +640,9 @@ impl State {
 
     /// Is an answer from the worker still on its way?
     pub fn waiting(&self) -> bool {
-        !self.outbox.is_empty() || self.asked.iter().any(|n| !self.symbols.contains_key(n))
+        !self.outbox.is_empty()
+            || self.pending_jump.is_some()
+            || self.asked.iter().any(|n| !self.symbols.contains_key(n))
     }
 
     /// An answer from the worker.
@@ -633,7 +653,7 @@ impl State {
             }
             Resp::File(path, text) => {
                 // Only an answer to the jump we are waiting for counts.
-                let Some((_, line)) = self.pending_jump.take_if(|(p, _)| *p == path) else {
+                let Some((_, line, end)) = self.pending_jump.take_if(|(p, ..)| *p == path) else {
                     return;
                 };
                 let Some(text) = text else { return };
@@ -647,13 +667,17 @@ impl State {
                 let scroll = (line as usize)
                     .saturating_sub(4)
                     .min(lines.len().saturating_sub(1));
-                let here = self.here();
-                self.jumps.push(here);
+                // A step of the walk is not a jump: there is nothing to go back to.
+                if self.play.is_none() {
+                    let here = self.here();
+                    self.jumps.push(here);
+                }
                 self.look = Some(Look {
                     path,
                     lines,
                     runs,
                     target: line,
+                    end,
                     scroll,
                 });
             }
@@ -744,7 +768,7 @@ impl State {
             self.scroll = (1 + usize::from(!b.summary.is_empty()) + ri).saturating_sub(2);
             return;
         }
-        self.pending_jump = Some((path.to_string(), line));
+        self.pending_jump = Some((path.to_string(), line, line));
         self.outbox.push(Req::File {
             path: path.to_string(),
         });
@@ -1229,6 +1253,68 @@ mod tests {
         let end = t0 + Duration::from_secs(10);
         assert_eq!(s.row_play(0, 0, 2, end), Some(RowPlay::After));
         assert!(s.step_done(end));
+    }
+
+    /// A walk whose first step is in code that did not change.
+    fn tour() -> State {
+        let notes = crate::notes::parse(
+            r#"{"id": "b0b0", "created": "2026-12-30T10:00:00Z", "title": "tour",
+                "source": {"kind": "worktree"}, "why": "a tour", "blocks": [], "story": [
+                {"file": "lib/a.go", "lines": [3, 4], "why": "start here"},
+                {"file": "src/c.rs", "lines": [2, 2], "why": "then here"}]}"#,
+        )
+        .unwrap();
+        let diff = "diff --git a/src/c.rs b/src/c.rs\n--- a/src/c.rs\n+++ b/src/c.rs\n@@ -1 +1,2 @@\n a\n+b\n";
+        State::new(
+            build_view(Some(&notes), &crate::unidiff::parse(diff)),
+            true,
+            300,
+        )
+    }
+
+    fn answer(s: &mut State) {
+        s.on_resp(Resp::File("lib/a.go".into(), Some("a\nb\nc\nd\n".into())));
+    }
+
+    #[test]
+    fn a_step_outside_the_diff_shows_its_file() {
+        let (mut s, t) = (tour(), Instant::now());
+        s.start_play(t);
+        let asked = std::mem::take(&mut s.outbox);
+        assert_eq!(
+            asked,
+            vec![Req::File {
+                path: "lib/a.go".into()
+            }]
+        );
+        assert!(s.waiting(), "the loop must wake up for the answer");
+        answer(&mut s);
+        let l = s.look.as_ref().unwrap();
+        assert_eq!((l.path.as_str(), l.target), ("lib/a.go", 3));
+        assert!(!s.waiting());
+    }
+
+    #[test]
+    fn leaving_the_walk_closes_the_file_it_opened() {
+        let (mut s, t) = (tour(), Instant::now());
+        s.start_play(t);
+        answer(&mut s);
+        assert!(s.look.is_some());
+        code(&mut s, KeyCode::Esc, t);
+        assert!(s.play.is_none());
+        assert!(s.look.is_none());
+        assert!(s.jumps.is_empty(), "esc has nothing to go back to");
+    }
+
+    #[test]
+    fn a_late_answer_does_not_cover_a_step_in_the_diff() {
+        let (mut s, t) = (tour(), Instant::now());
+        s.start_play(t);
+        assert!(s.waiting());
+        press(&mut s, ' ', t);
+        assert_eq!(s.play.as_ref().unwrap().at, 1);
+        answer(&mut s);
+        assert!(s.look.is_none());
     }
 
     #[test]

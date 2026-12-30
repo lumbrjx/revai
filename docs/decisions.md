@@ -159,6 +159,15 @@ Left for later (minor):
 - The skill file says the exact shape of `words` and `see`. Notes already written by the skill are unchanged.
 - The installed `revai` binary and the copy of the skill in `~/.claude/skills/revai/` are copies. Both must be updated by hand (`cargo install --path .`, and copying `agent/skills/revai/`).
 
+### Show: a walk through code that did not change
+
+- `show` reuses the notes format: `blocks` is empty and the story steps point at lines as they are. No new field, so both viewers read old and new notes the same way.
+- A step with no changed rows now shows its file in the terminal viewer. Before, it showed only the card and "Nothing changed here (the code moved)". The same now happens in a review whose step points at moved code, with the line "Nothing changed on these lines." under the card.
+- The file is read by the lookup worker, so that worker now starts with `[ui] mouse = false` too.
+- A walk step is not a jump: `esc` leaves Play and closes the file, it does not go back to it.
+- The Neovim walk never opens code over a terminal, a side panel or a float.
+- The skill finds Neovim through the tmux client when `$NVIM` is empty. This covers an agent in a tmux session that a Neovim terminal shows, as Sidekick does. It takes the first client of the session, so with two viewers of one session it may pick the wrong one.
+
 ## Going public
 
 - MIT license: short, and the usual choice for a developer tool.

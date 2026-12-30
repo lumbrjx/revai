@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `/revai show`: a walk through code that did not change, in the terminal
+  viewer and in Neovim.
+- The Neovim story walk no longer opens code over a terminal or a side
+  panel.
+- The skill finds Neovim when tmux does not pass its address on.
+
 ## 0.1.0 (2026-12-30)
 
 The first release.

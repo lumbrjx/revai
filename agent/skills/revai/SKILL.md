@@ -1,7 +1,7 @@
 ---
 name: revai
-description: Write review notes for a code change so the owner can read it in revai. Use when the owner asks for review notes, or says /revai, after you changed code or when they name a commit or range.
-argument-hint: "[nvim|cli]"
+description: Write review notes for a code change, or a walk through code that is already there, so the owner can read it in revai. Use when the owner asks for review notes or says /revai, after you changed code, when they name a commit or range, or when they want to be shown how some code works.
+argument-hint: "[nvim|cli] [review|show] [commit, or what to show]"
 ---
 
 # revai
@@ -11,12 +11,40 @@ The viewer makes no AI calls. Every reason in it comes from you.
 
 ## What the owner can type
 
+`/revai [nvim|cli] [review|show] [more]`
+
 - `/revai cli`: read it in the terminal viewer.
 - `/revai nvim`: read it in NeoVim.
-- `/revai` with no word: you pick the place (step 6).
+- `/revai` with no word for the place: you pick it (step 6).
+- `review` (the default): notes on a change. A commit or a range can follow,
+  like `/revai nvim review HEAD~1` or just `/revai nvim HEAD~1`.
+- `show`: a walk through code that is already there. What to show follows,
+  like `/revai nvim show the upload logic` or
+  `/revai cli show buf_copy`. With nothing after it, ask what to show,
+  in one short question.
 
-A commit or a range can follow the word, like `/revai nvim HEAD~1`.
-The word only picks where to open the notes. You write the same file.
+`nvim` and `cli` only pick where to open. They do not change the notes.
+For `show`, follow **Show** below in place of **Steps**.
+
+## Show
+
+The owner wants to read code. Nothing is reviewed.
+
+1. Find the code. The owner may give a name, or only what it does. Search,
+   then read it. Never write a step for lines you have not read.
+2. Start at the parent: the function that holds or drives the logic. Then
+   follow the order the code runs in, into the helpers that matter.
+3. Make the ID, write the file and set the exclude line, as in steps 3 to 5
+   of **Steps**, with:
+   - `"source": {"kind":"worktree"}`
+   - `"blocks": []`
+   - `"story"`: 1 to 15 steps over the lines as they are now. Steps do not
+     overlap. `"why"` says why we look here now. `"what"` says what these
+     lines do.
+   - `"title"`, `"why"`, `"words"` and `"links"`: as in **Format**.
+
+   The rules about changed lines and the diff are for `review` only.
+4. Open it (step 6).
 
 ## Steps
 
@@ -49,23 +77,38 @@ The word only picks where to open the notes. You write the same file.
      `ID <id>. Run: revai <id> --play`
 
    **`/revai nvim`**: NeoVim. Never open a tmux window.
-   - If `CLAUDE_GUIDE_NVIM` or `NVIM` is set, use **this NeoVim** (below).
+   - If you **find NeoVim** (below), use **this NeoVim**.
    - Else, or if it fails, say in one line:
      `ID <id>. In NeoVim, run: :Revai <id> --play`
+     For `show`: `ID <id>. In NeoVim, run: :RevaiStory start <id>`
 
-   **`/revai` with no word**:
-   - If `CLAUDE_GUIDE_NVIM` or `NVIM` is set, you run inside a NeoVim
-     terminal. Use **this NeoVim**. If it fails, go on to the next bullet.
+   **`/revai` with no word for the place**:
+   - If you **find NeoVim**, use **this NeoVim**. If it fails, go on to the
+     next bullet.
    - If `TMUX` is set, use **tmux**.
    - If neither works, say in one line:
-     `ID <id>. Run: revai <id> --play` (in NeoVim: `:Revai <id>`).
+     `ID <id>. Run: revai <id> --play` (in NeoVim: `:Revai <id>`, or
+     `:RevaiStory start <id>` for `show`).
 
-   **This NeoVim.** Run this one command:
-   `a="${CLAUDE_GUIDE_NVIM:-$NVIM}"; [ "$(nvim --server "$a" --remote-expr 'exists(":Revai")')" = 2 ] && nvim --server "$a" --remote-send '<C-\><C-N>:Revai <id> --play<CR>'`
+   **Find NeoVim.** The address is `CLAUDE_GUIDE_NVIM`, else `NVIM`. When
+   both are empty and `TMUX` is set, you may still be inside a NeoVim
+   terminal whose address tmux did not pass on (Sidekick does this). This
+   prints the address then, and nothing otherwise:
+   `c=$(tmux list-clients -t "$(tmux display-message -p '#{session_id}')" -F '#{client_pid}' | head -1); p=$(ps -o ppid= -p "$c" | tr -d ' '); [ "$(ps -o comm= -p "$p")" = nvim ] && echo "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nvim.$p.0"`
+
+   **This NeoVim.** With the address in `a`, run one command.
+   For `review`:
+   `[ "$(nvim --server "$a" --remote-expr 'exists(":Revai")')" = 2 ] && nvim --server "$a" --remote-send '<C-\><C-N>:Revai <id> --play<CR>'`
+   For `show`, the walk runs in the real files:
+   `[ "$(nvim --server "$a" --remote-expr 'exists(":RevaiStory")')" = 2 ] && nvim --server "$a" --remote-send '<C-\><C-N>:RevaiStory start <id><CR>'`
    (The first keys leave terminal mode, so the command is not typed into
-   this chat.) If it succeeds, say in one line:
-   `ID <id>. Opened in NeoVim.` If it fails, that NeoVim has no `:Revai`
-   command.
+   this chat.) For `show`, check that it started:
+   `nvim --server "$a" --remote-expr 'get(g:, "revai_story_status", "none")'`
+   prints `1 of N`. If it prints `none`, the walk did not find the notes: it
+   looks in the repo of the open file, else of NeoVim's folder. Tell the
+   owner to open a file of this repo and run `:RevaiStory start <id>`.
+   If it succeeds, say in one line: `ID <id>. Opened in NeoVim.` If the
+   command fails, that NeoVim has no such command.
 
    **tmux.** Run this from the repo root:
    `tmux new-window -n revai -c "<root>" sh -c 'revai "$1" --play || { echo "revai failed. Press enter."; read -r _; }' sh <id>`

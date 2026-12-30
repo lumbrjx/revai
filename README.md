@@ -15,6 +15,8 @@ writes those reasons. revai itself makes no AI calls and needs no API key.
 - **Reasons beside the code**, with the changed words marked.
 - **Play**: the change told as a story, one step and one reason at a time.
 - **Story map**: which change affects which.
+- **Show**: have any code explained to you, step by step, even when
+  nothing changed. See [Show](#show-have-code-explained-to-you).
 - **Click a name** to read its definition without leaving the diff.
 - **Neovim plugin** in pure Lua: review mode in your real files, notes
   back to your agent, a story walk and voice notes.
@@ -34,7 +36,42 @@ The skill can open the viewer for you:
 | `/revai nvim` | in Neovim, with no tmux window |
 | `/revai` | where you are: the Neovim around the agent, else tmux |
 
-When it cannot open them, it tells you the command to run.
+When it cannot open them, it tells you the command to run. Add `show`
+and what you want to understand to have code explained instead.
+
+## Show: have code explained to you
+
+`show` is for code you want to understand, changed or not. Say what you
+want to see. You do not need to know the name of a function.
+
+```
+/revai nvim show how uploads are retried
+/revai nvim show buf_copy
+/revai cli show the config loading
+```
+
+The agent finds the code, starts at the parent function, then follows
+the order the code runs in. Each step is a few lines of code, with why
+you are looking there and what those lines do. It needs no diff and it
+changes no code. `review` is the default, and is the notes on a change
+described above.
+
+**In Neovim** the walk runs in your real files, with the explanation
+above the code and the list of steps in a side panel. If you are in a
+terminal or a side panel, the code opens in another window.
+
+| Key | Command | Does |
+|---|---|---|
+| `<leader>vj` | `:RevaiStory next` | Next step |
+| `<leader>vk` | `:RevaiStory prev` | Previous step |
+| `<leader>vm` | | Show or hide the list of steps |
+| `<leader>vw` | `:RevaiStory toggle` | Stop the walk, or start it again |
+
+The keys come with `require("revai").setup()`.
+
+**In the terminal** each step shows the whole file with the lines of the
+step tinted. `space` goes on, `b` goes back, `m` opens the story map,
+`j` and `k` scroll, `esc` stops.
 
 ## Requirements
 

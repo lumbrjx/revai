@@ -129,6 +129,19 @@ fn skill_tells_the_agent_how_to_write_links() {
 }
 
 #[test]
+fn skill_has_a_show_mode_for_code_that_did_not_change() {
+    for want in [
+        "/revai nvim show",
+        "/revai cli show",
+        ":RevaiStory start <id>",
+        "\"blocks\": []",
+        "tmux list-clients",
+    ] {
+        assert!(SKILL.contains(want), "SKILL.md must mention {want}");
+    }
+}
+
+#[test]
 fn readme_documents_the_story_map() {
     for want in ["story map", "`m`", "\"links\"", "animate = false"] {
         assert!(README.contains(want), "README.md must mention {want}");
@@ -138,7 +151,7 @@ fn readme_documents_the_story_map() {
 #[test]
 fn skill_opens_where_the_owner_says() {
     for want in [
-        "argument-hint: \"[nvim|cli]\"",
+        "argument-hint: \"[nvim|cli] [review|show]",
         "`/revai cli`",
         "`/revai nvim`",
         "Never open a tmux window",

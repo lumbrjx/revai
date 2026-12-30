@@ -105,6 +105,8 @@ local function code_window()
   end
 end
 
+M.code_window = code_window
+
 --- Go to the code of a step, in a code window.
 local function jump(step)
   local w = code_window()

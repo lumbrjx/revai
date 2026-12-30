@@ -683,7 +683,8 @@ fn look_window(
     for (i, text) in look.lines.iter().enumerate().skip(start).take(height) {
         let no = i as u32 + 1;
         let target = no == look.target;
-        let bg = if target { theme.chg_bg() } else { None };
+        let marked = (look.target..=look.end).contains(&no);
+        let bg = if marked { theme.chg_bg() } else { None };
         let runs = look.runs.get(&no).map_or(&[][..], |v| v.as_slice());
         let mut b = Builder::new(width);
         gutter(
@@ -993,10 +994,17 @@ fn play_card(state: &State, width: usize, now: Instant) -> Vec<Line<'static>> {
         out.push(Line::from(Span::raw(format!("  {l}"))));
     }
     if st.rows.is_empty() {
-        out.push(Line::from(Span::styled(
-            "  Nothing changed here (the code moved).",
-            style(DIM, None).add_modifier(Modifier::ITALIC),
-        )));
+        let note = if state.look.is_none() && !state.waiting() {
+            Some("  Cannot read this file.")
+        } else {
+            (!state.view.files.is_empty()).then_some("  Nothing changed on these lines.")
+        };
+        if let Some(note) = note {
+            out.push(Line::from(Span::styled(
+                note,
+                style(DIM, None).add_modifier(Modifier::ITALIC),
+            )));
+        }
     }
     let done = state.step_done(now);
     if let (true, Some(what)) = (done, &st.what) {
@@ -1684,7 +1692,7 @@ pub fn draw(state: &State, theme: &Theme, f: &mut Frame, now: Instant) {
     .areas(area);
     f.render_widget(Paragraph::new(header), head);
 
-    if state.view.files.is_empty() {
+    if state.view.files.is_empty() && state.play.is_none() {
         let orphans = orphan_lines(state, body.width as usize);
         let oh = (orphans.len() as u16).min(body.height / 2);
         f.render_widget(
@@ -1696,7 +1704,7 @@ pub fn draw(state: &State, theme: &Theme, f: &mut Frame, now: Instant) {
         f.render_widget(p, mid);
     } else {
         // One file needs no list: its name is already on the diff box.
-        let one_file = state.view.files.len() == 1;
+        let one_file = state.view.files.len() <= 1;
         let left_w = if one_file {
             0
         } else {
@@ -1734,27 +1742,32 @@ pub fn draw(state: &State, theme: &Theme, f: &mut Frame, now: Instant) {
             }
         }
 
-        let file = &state.view.files[state.file.min(state.view.files.len() - 1)];
-        let status = match file.status {
-            FileStatus::Added => "  (new file)",
-            FileStatus::Deleted => "  (deleted)",
-            FileStatus::Renamed => "  (renamed)",
-            FileStatus::Modified => "",
-        };
-        let title = match &state.look {
-            Some(l) => format!("{}  (file view, esc to go back)", show(&l.path)),
-            None => format!(
-                "{}{status}  +{} -{}",
-                show(&file.path),
-                file.added,
-                file.removed
-            ),
+        // No file when a walk runs over a clean tree.
+        let file = state.view.files.get(state.file).or(state.view.files.last());
+        let title = match (&state.look, file) {
+            (Some(l), _) if state.play.is_some() => show(&l.path),
+            (Some(l), _) => format!("{}  (file view, esc to go back)", show(&l.path)),
+            (None, Some(file)) => {
+                let status = match file.status {
+                    FileStatus::Added => "  (new file)",
+                    FileStatus::Deleted => "  (deleted)",
+                    FileStatus::Renamed => "  (renamed)",
+                    FileStatus::Modified => "",
+                };
+                format!(
+                    "{}{status}  +{} -{}",
+                    show(&file.path),
+                    file.added,
+                    file.removed
+                )
+            }
+            (None, None) => String::new(),
         };
         // The title takes the focused name's role for the file on screen.
         let shown_path = state
             .look
             .as_ref()
-            .map_or(file.path.as_str(), |l| l.path.as_str());
+            .map_or_else(|| file.map_or("", |f| f.path.as_str()), |l| l.path.as_str());
         let role = role_of(state, shown_path);
         let (title, color) = match role {
             Some(r) if r.defines => (format!("◆ {title}"), Some(theme.defined_color())),
@@ -1766,10 +1779,10 @@ pub fn draw(state: &State, theme: &Theme, f: &mut Frame, now: Instant) {
         f.render_widget(diff_block, right);
         hits.diff = inner;
 
-        let orphans = if state.look.is_some() {
-            Vec::new()
-        } else if state.play.is_some() {
+        let orphans = if state.play.is_some() {
             play_card(state, inner.width as usize, now)
+        } else if state.look.is_some() {
+            Vec::new()
         } else {
             orphan_lines(state, inner.width as usize)
         };
@@ -1784,6 +1797,8 @@ pub fn draw(state: &State, theme: &Theme, f: &mut Frame, now: Instant) {
             let (lines, metas) = look_window(look, theme, w, h);
             f.render_widget(Paragraph::new(lines), pane);
             metas
+        } else if state.awaiting_step_file() {
+            Vec::new()
         } else {
             // First pass only measures: where each block starts and how long
             // the file is. `state.scroll` counts from the current block's start.
@@ -2284,6 +2299,50 @@ mod tests {
         let out = text(&draw(&s, &TRUE));
         assert!(out.contains("not on this diff"), "{out}");
         assert!(out.contains("1 note"), "{out}");
+    }
+
+    #[test]
+    fn a_walk_over_unchanged_code_shows_the_code() {
+        let notes = crate::notes::parse(
+            r#"{"id": "b0b0", "created": "2026-12-30T10:00:00Z", "title": "tour",
+                "source": {"kind": "worktree"}, "why": "a tour", "blocks": [], "story": [
+                {"file": "lib/a.go", "lines": [3, 4], "why": "start here"}]}"#,
+        )
+        .unwrap();
+        let mut s = State::new(build_view(Some(&notes), &[]), true, 300);
+        s.start_play(Instant::now());
+        let loading = text(&draw(&s, &TRUE));
+        assert!(loading.contains("start here"), "{loading}");
+        s.on_resp(crate::ui::lookup::Resp::File(
+            "lib/a.go".into(),
+            Some("alpha\nbravo\ncharlie\ndelta\necho\n".into()),
+        ));
+        let buf = draw(&s, &TRUE);
+        let out = text(&buf);
+        for want in ["start here", "lib/a.go", "charlie", "echo"] {
+            assert!(out.contains(want), "{out}");
+        }
+        for unwanted in ["No changes to show.", "esc to go back", "Nothing changed"] {
+            assert!(!out.contains(unwanted), "{out}");
+        }
+        assert_eq!(cell(&buf, "delta").bg, cell(&buf, "charlie").bg);
+        assert_ne!(cell(&buf, "delta").bg, cell(&buf, "echo").bg);
+    }
+
+    #[test]
+    fn a_walk_step_with_a_missing_file_says_so() {
+        let notes = crate::notes::parse(
+            r#"{"id": "b0b0", "created": "2026-12-30T10:00:00Z", "title": "tour",
+                "source": {"kind": "worktree"}, "why": "a tour", "blocks": [], "story": [
+                {"file": "gone.go", "lines": [1, 1], "why": "start here"}]}"#,
+        )
+        .unwrap();
+        let mut s = State::new(build_view(Some(&notes), &[]), true, 300);
+        s.start_play(Instant::now());
+        s.outbox.clear();
+        s.on_resp(crate::ui::lookup::Resp::File("gone.go".into(), None));
+        let out = text(&draw(&s, &TRUE));
+        assert!(out.contains("Cannot read this file."), "{out}");
     }
 
     #[test]
