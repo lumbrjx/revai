@@ -4,6 +4,10 @@ Read code changes with the reasons beside them.
 
 ![revai showing a diff with reasons, a story walk, a story map and the Neovim review mode](docs/media/demo.gif)
 
+The same kind of review inside Neovim only. The plugin needs no binary:
+
+![the Neovim plugin: review mode, before and after, the story and its map, and a note sent back to the agent](docs/media/neovim.gif)
+
 revai shows a diff in the terminal or in Neovim. Beside each block of
 changes it shows why the change was made. The agent that did the work
 writes those reasons. revai itself makes no AI calls and needs no API key.
