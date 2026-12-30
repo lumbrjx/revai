@@ -1,0 +1,48 @@
+{
+  "id": "a3f9",
+  "created": "2026-12-14T10:40:00Z",
+  "title": "chunked uploads",
+  "source": { "kind": "worktree" },
+  "why": "lets users upload files in chunks, so big files do not time out",
+  "blocks": [
+    {
+      "file": "src/buf.c",
+      "line": 40,
+      "anchor": "if (n > cap) return -1;",
+      "reason": "the copy could overflow, so a size check was added",
+      "what": "returns an error when the copy is bigger than the buffer",
+      "see": ["src/upload.c:12"]
+    },
+    {
+      "file": "src/upload.c",
+      "line": 12,
+      "anchor": "if (buf_copy(chunk, n) < 0) return ERR_CHUNK;",
+      "reason": "buf_copy can now fail, so the caller must check it",
+      "see": ["src/buf.c:40"]
+    }
+  ],
+  "story": [
+    {
+      "file": "src/buf.c",
+      "lines": [40, 40],
+      "why": "Big chunks could overflow the buffer, so the copy first learns to refuse a chunk that does not fit.",
+      "what": "buf_copy returns -1 when the chunk is bigger than the buffer."
+    },
+    {
+      "file": "src/upload.c",
+      "lines": [12, 12],
+      "why": "buf_copy can fail now, so the upload code that calls it must check the result."
+    }
+  ],
+  "links": [
+    {
+      "from": 1,
+      "to": 2,
+      "why": "upload.c calls buf_copy, which can fail now"
+    }
+  ],
+  "words": [
+    { "word": "overflow", "meaning": "writing past the end of a buffer" },
+    { "word": "chunk", "meaning": "one small piece of a big file" }
+  ]
+}
